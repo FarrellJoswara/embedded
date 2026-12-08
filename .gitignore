@@ -1,5 +1,5 @@
 captures/
-datasets/
 build/
+.pio/
 __pycache__/
 *.py[cod]

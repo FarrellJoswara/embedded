@@ -53,24 +53,31 @@ def main() -> int:
     )
     parser.add_argument("--port", help="Serial port, e.g. COM3 (auto-detected by default)")
     parser.add_argument("--fps", type=int, default=15, help="Target capture rate, 1–30 (default: %(default)s)")
-    parser.add_argument("--seconds", type=float, default=30, help="Recording duration in seconds (default: %(default)s)")
+    duration = parser.add_mutually_exclusive_group()
+    duration.add_argument("--seconds", type=float, help="Recording duration in seconds")
+    duration.add_argument("--minutes", type=float, help="Recording duration in minutes")
     parser.add_argument(
         "--output-dir", type=Path, default=Path(__file__).parent / "datasets",
         help="Folder for dataset sessions (default: %(default)s)",
     )
     args = parser.parse_args()
+    duration_seconds = (
+        args.seconds if args.seconds is not None
+        else args.minutes * 60 if args.minutes is not None
+        else 30.0
+    )
 
     if serial is None:
         parser.error("pyserial is required. Install it with: py -m pip install pyserial")
     if platform.system() != "Windows":
         parser.error("Global mouse and keyboard capture currently requires Windows.")
-    if args.fps < 1 or args.fps > 30 or args.seconds <= 0:
-        parser.error("--fps must be 1–30 and --seconds must be positive")
+    if args.fps < 1 or args.fps > 30 or duration_seconds <= 0:
+        parser.error("--fps must be 1–30 and recording duration must be positive")
     port = args.port or find_port()
     if not port:
         parser.error("No ESP32 serial port found. Connect the board or pass --port COM3.")
 
-    count = round(args.fps * args.seconds)
+    count = round(args.fps * duration_seconds)
     session = args.output_dir / datetime.now().strftime("session_%Y%m%d_%H%M%S")
     frames_dir = session / "frames"
     frames_dir.mkdir(parents=True, exist_ok=False)
@@ -87,7 +94,7 @@ def main() -> int:
             listener.start()
             print(f"Recording {count} frames at {args.fps} FPS. Click the game window; Space and left-click are labeled.")
             connection.write(f"STREAM {args.fps} {count}\n".encode("ascii"))
-            deadline = time.monotonic() + args.seconds + 30
+            deadline = time.monotonic() + duration_seconds + 30
             for index in range(count):
                 length = None
                 while time.monotonic() < deadline:
@@ -144,6 +151,7 @@ def main() -> int:
     actual_fps = (len(frame_times) - 1) / elapsed if elapsed > 0 else 0
     metadata = {
         "requested_fps": args.fps,
+        "requested_duration_seconds": duration_seconds,
         "actual_fps": round(actual_fps, 2),
         "frame_count": len(frame_rows),
         "resolution": "640x480",
