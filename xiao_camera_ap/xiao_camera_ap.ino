@@ -1,6 +1,6 @@
 // USB serial camera capture for the Seeed Studio XIAO ESP32S3 Sense.
 // Send "CAPTURE\n" at 921600 baud; the board responds with "JPEG <length>\n"
-// followed immediately by that many JPEG bytes.
+// followed immediately by that many JPEG bytes. Send "STOP\n" to end a stream.
 
 #include "esp_camera.h"
 
@@ -110,7 +110,17 @@ void streamDataset(int fps, int count) {
   }
 
   const int64_t periodUs = 1000000LL / fps;
+  bool stoppedEarly = false;
   for (int i = 0; i < count; ++i) {
+    if (Serial.available()) {
+      String command = Serial.readStringUntil('\n');
+      command.trim();
+      if (command == "STOP") {
+        stoppedEarly = true;
+        break;
+      }
+    }
+
     const int64_t frameStartUs = esp_timer_get_time();
     if (!sendFrame()) {
       return;
@@ -127,6 +137,9 @@ void streamDataset(int fps, int count) {
   if (sensor->id.PID == OV5640_PID) maxSize = FRAMESIZE_QSXGA;
   sensor->set_framesize(sensor, maxSize);
   sensor->set_quality(sensor, 4);
+  if (stoppedEarly) {
+    Serial.println("STOPPED");
+  }
 }
 
 void setup() {
@@ -174,14 +187,23 @@ void setup() {
   }
 
   sensor_t *sensor = esp_camera_sensor_get();
-  if (sensor && sensor->id.PID == OV3660_PID) {
-    // Espressif's camera example applies these corrections to the OV3660.
-    sensor->set_vflip(sensor, 1);
-    sensor->set_brightness(sensor, 1);
-    sensor->set_saturation(sensor, -2);
+  if (sensor) {
+    // Keep exposure, gain, and white balance automatic, but bias darker for
+    // bright monitor screens and reduce the ISP brightness a little.
+    sensor->set_exposure_ctrl(sensor, 1);
+    sensor->set_gain_ctrl(sensor, 1);
+    sensor->set_whitebal(sensor, 1);
+    sensor->set_awb_gain(sensor, 1);
+    sensor->set_ae_level(sensor, -2);
+    sensor->set_brightness(sensor, -1);
+    sensor->set_contrast(sensor, 1);
+    if (sensor->id.PID == OV3660_PID) {
+      sensor->set_vflip(sensor, 1);
+      sensor->set_saturation(sensor, -2);
+    }
   }
 
-  Serial.printf("READY: PID=0x%02x; maximum sensor resolution; JPEG quality=4\n",
+  Serial.printf("READY: PID=0x%02x; automatic exposure with dark monitor compensation; maximum sensor resolution; JPEG quality=4\n",
                 sensor ? sensor->id.PID : 0);
 }
 

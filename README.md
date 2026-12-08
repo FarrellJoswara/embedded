@@ -1,6 +1,6 @@
 # Flappy Bird ESP32 Data Collector
 
-This project records 640×480 camera frames from a Seeed Studio XIAO ESP32S3 Sense over USB. It saves Space and left mouse button presses beside the frame they belong to. It needs no Wi-Fi or SD card.
+This project records 640×480 camera frames from a Seeed Studio XIAO ESP32S3 Sense over USB. It saves Space presses beside the frame they belong to. It needs no Wi-Fi or SD card.
 
 ## Project files
 
@@ -37,12 +37,16 @@ Do this once on each PC that will use the board, or whenever the camera firmware
 4. Open **Tools → Board → Boards Manager…**. Search for `esp32` and install the package named **esp32 by Espressif Systems**, version 3.x.
 5. In Arduino IDE, choose **File → Open…** and open `xiao_camera_ap/xiao_camera_ap.ino` from the project folder. Do not open the folder by itself.
 6. Choose **Tools → Board → esp32 → XIAO_ESP32S3**. If that entry is not available, reopen Boards Manager and confirm the Espressif `esp32` package finished installing.
-7. Choose **Tools → Port** and select the port that appeared when you plugged in the XIAO. If you are unsure which one it is, unplug the board, look at the port list, plug it back in, and choose the new port.
-8. Click the **Upload** arrow near the top of Arduino IDE. Wait for the bottom status area to say `Done uploading`.
-9. If upload gets stuck at `Connecting...`, hold the board's **BOOT** button, click **Upload**, and release **BOOT** as soon as `Connecting...` appears. Wait for `Done uploading`.
-10. Leave the board plugged in. Close Arduino IDE's Serial Monitor if it is open; only one program can use the serial port at a time.
+7. Open **Tools → USB Mode** and select **Hardware CDC and JTAG**.
+8. Open **Tools → PSRAM** and select **OPI PSRAM**. This setting is required for the camera's image buffers.
+9. Choose **Tools → Port** and select the port that appeared when you plugged in the XIAO. If you are unsure which one it is, unplug the board, look at the port list, plug it back in, and choose the new port.
+10. Click the **Upload** arrow near the top of Arduino IDE. Wait for the bottom status area to say `Done uploading`.
+11. If upload gets stuck at `Connecting...`, hold the board's **BOOT** button, click **Upload**, and release **BOOT** as soon as `Connecting...` appears. Wait for `Done uploading`.
+12. Leave the board plugged in. Close Arduino IDE's Serial Monitor if it is open; only one program can use the serial port at a time.
 
-The sketch initializes the camera at its highest still-photo resolution. Dataset recording switches temporarily to 640×480 JPEG frames, then restores the still-photo settings.
+The sketch keeps automatic exposure, gain, and white balance enabled, with darker exposure and image-brightness compensation for bright monitor screens. Dataset recording uses 640×480 JPEG frames; still-photo settings are restored after each stream.
+
+If you already flashed an earlier copy of the sketch, upload the current `xiao_camera_ap.ino` again. The updated firmware understands the stop command used to end a recording early.
 
 ### Alternative: use PlatformIO
 
@@ -79,7 +83,7 @@ cd C:\path\to\embedded
 py -m pip install pyserial
 ```
 
-The install command is needed once on each PC. The recorder uses Windows' global keyboard and mouse state, so it currently requires Windows.
+The install command is needed once on each PC. The recorder watches Windows' global keyboard state, so it currently requires Windows.
 
 ## Record data
 
@@ -89,7 +93,11 @@ Put the camera in front of the game screen. Make the game large and clear in the
 py .\record_dataset.py --fps 15 --minutes 10
 ```
 
-The recorder opens the ESP32 serial port, asks the board for frames, and saves a new folder under `datasets/`. Play during the recording. Press **Space** or left-click to flap. The input event is assigned to the most recently received frame at or before the press time.
+The recorder opens the ESP32 serial port and displays `Ready`. Focus the game window and press **Space** once when you are ready to begin. That first Space press starts the timer and is included as an action. The recorder then shows a live progress bar while it saves frames to a new folder under `datasets/`. During recording, press **Space** to flap. Space presses are labeled; mouse clicks and other keys are ignored. Each press is assigned to the most recently received frame at or before the press time. If the first press arrives before the first image, it is assigned to frame 0.
+
+Press **Esc** at any time to stop early. The recorder asks the ESP32 to stop, then saves the partial session, including its images, `frames.csv`, `actions.csv`, and `metadata.json`. **Ctrl+C** also stops and saves while the frame stream is running. If you stop before any image arrives, the empty session is removed.
+
+For clearer training frames, point the camera squarely at the screen and move it closer until the game fills most of the camera view. The sample frames in this repository show the screen taking up only part of the image and at a steep angle. Lower the monitor brightness if the game area looks washed out. Check a test photo before recording a long session.
 
 ### Recording options
 
@@ -138,7 +146,7 @@ Replace the example session folder with the actual folder name printed by the re
 
 The `datasets/` folder is not ignored, so these commands include the image files on that branch. Before recording many hours, check that the session sizes are reasonable for GitHub. Do not use `git add .` if you have other files you do not want to share.
 
-## Optional: take a still photo
+## Optional: take a test photo
 
 With the camera firmware flashed and Arduino Serial Monitor closed, run:
 
@@ -146,4 +154,6 @@ With the camera firmware flashed and Arduino Serial Monitor closed, run:
 py .\capture_photo.py
 ```
 
-The full-resolution photo is saved under `captures/`.
+The photo is saved under `captures/` at the same 640×480 resolution and JPEG setting used for dataset frames. This makes it a quick way to check the camera view before collecting data. Use `--count 5` to save five test frames.
+
+The test-photo command waits briefly for the board to restart, then transfers a 640×480 frame. Dataset recording uses the same frame size and JPEG setting so its images match the test photo.

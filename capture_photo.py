@@ -36,6 +36,7 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="Capture timeout in seconds")
     args = parser.parse_args()
+    burst_mode = args.fast and args.count > 1
 
     if serial is None:
         parser.error("pyserial is required. Install it with: py -m pip install pyserial")
@@ -56,24 +57,32 @@ def main() -> int:
         connection.dtr = False
         connection.rts = False
         with connection:
-            # Opening the USB CDC port can reset the board. Wait for READY, then capture.
-            deadline_ready = time.monotonic() + min(args.timeout, 12.0)
-            while time.monotonic() < deadline_ready:
+            # Opening USB serial can reset the board. Read any startup
+            # diagnostics for up to two seconds, then queue the capture command.
+            startup_deadline = time.monotonic() + 2
+            startup_lines = []
+            while time.monotonic() < startup_deadline:
                 line = connection.readline().decode("ascii", errors="replace").strip()
+                if line:
+                    startup_lines.append(line)
                 if line.startswith("READY"):
                     break
+            for line in startup_lines:
+                if line.startswith(("EXPOSURE", "Camera init failed", "READY")):
+                    print(f"Board: {line}")
             connection.reset_input_buffer()
             if args.count < 1:
                 parser.error("--count must be at least 1")
-            if args.fast and args.count > 1:
+            if burst_mode:
                 command = f"BURST {args.count}\n".encode("ascii")
             else:
-                command = b"CAPTURE\n"
+                # Use the same VGA JPEG settings as the dataset recorder.
+                command = f"STREAM 15 {args.count}\n".encode("ascii")
             connection.write(command)
             deadline = time.monotonic() + args.timeout
             total_bytes = 0
             started = time.perf_counter()
-            for index in range(args.count if args.fast else 1):
+            for index in range(args.count):
                 length = None
                 while time.monotonic() < deadline:
                     line = connection.readline().decode("ascii", errors="replace").strip()
@@ -88,7 +97,7 @@ def main() -> int:
                 if len(image) != length or not image.startswith(b"\xff\xd8"):
                     parser.error(f"Incomplete or invalid JPEG received ({len(image)} of {length} bytes).")
                 args.output_dir.mkdir(parents=True, exist_ok=True)
-                if args.fast:
+                if burst_mode:
                     filename = datetime.now().strftime(f"frame_%Y%m%d_%H%M%S_%f_{index:04d}.jpg")
                 else:
                     filename = datetime.now().strftime("photo_%Y%m%d_%H%M%S_%f.jpg")
@@ -99,8 +108,10 @@ def main() -> int:
     except (OSError, ValueError, serial.SerialException) as exc:
         parser.error(f"Serial capture failed on {port}: {exc}")
 
-    if args.fast:
+    if burst_mode:
         print(f"Saved {args.count} frames ({total_bytes:,} bytes) in {elapsed:.2f}s: {total_bytes / max(args.count, 1):,.0f} bytes/frame, {args.count / elapsed:.1f} FPS")
+    elif args.count > 1:
+        print(f"Saved {args.count} dataset-size photos ({total_bytes:,} bytes) to {args.output_dir.resolve()}")
     else:
         print(f"Saved {total_bytes:,} bytes to {destination.resolve()}")
     return 0
