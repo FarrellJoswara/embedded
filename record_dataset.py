@@ -20,6 +20,11 @@ except ImportError:
     serial = None
     list_ports = None
 
+try:
+    from pynput import keyboard
+except ImportError:
+    keyboard = None
+
 
 def find_port() -> str | None:
     if list_ports is None:
@@ -37,24 +42,50 @@ def watch_inputs(
     events: list[tuple[int, str]],
     lock: threading.Lock,
 ) -> None:
-    if platform.system() != "Windows":
+    if platform.system() == "Windows":
+        get_key_state = ctypes.windll.user32.GetAsyncKeyState
+        keys = {"space": 0x20, "escape": 0x1B}
+        previous = {name: False for name in keys}
+        while not stop.is_set():
+            now = time.perf_counter_ns()
+            for name, virtual_key in keys.items():
+                down = bool(get_key_state(virtual_key) & 0x8000)
+                if down and not previous[name]:
+                    if name == "space":
+                        with lock:
+                            events.append((now, name))
+                        start_recording.set()
+                    else:
+                        stop_recording.set()
+                previous[name] = down
+            time.sleep(0.001)
         return
-    get_key_state = ctypes.windll.user32.GetAsyncKeyState
-    keys = {"space": 0x20, "escape": 0x1B}
-    previous = {name: False for name in keys}
-    while not stop.is_set():
+
+    # macOS / Linux (X11): global key listener via pynput.
+    space_down = False
+
+    def on_press(key) -> None:
+        nonlocal space_down
         now = time.perf_counter_ns()
-        for name, virtual_key in keys.items():
-            down = bool(get_key_state(virtual_key) & 0x8000)
-            if down and not previous[name]:
-                if name == "space":
-                    with lock:
-                        events.append((now, name))
-                    start_recording.set()
-                else:
-                    stop_recording.set()
-            previous[name] = down
-        time.sleep(0.001)
+        if key == keyboard.Key.space:
+            if space_down:  # ignore key auto-repeat
+                return
+            space_down = True
+            with lock:
+                events.append((now, "space"))
+            start_recording.set()
+        elif key == keyboard.Key.esc:
+            stop_recording.set()
+
+    def on_release(key) -> None:
+        nonlocal space_down
+        if key == keyboard.Key.space:
+            space_down = False
+
+    with keyboard.Listener(on_press=on_press, on_release=on_release) as key_listener:
+        while not stop.is_set():
+            time.sleep(0.01)
+        key_listener.stop()
 
 
 def print_progress(received: int, total: int, started: float) -> None:
@@ -78,7 +109,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Capture camera frames and label them with Space presses."
     )
-    parser.add_argument("--port", help="Serial port, e.g. COM3 (auto-detected by default)")
+    parser.add_argument("--port", help="Serial port, e.g. COM3 or /dev/cu.usbmodem1101 (auto-detected by default)")
     parser.add_argument("--fps", type=int, default=15, help="Target capture rate, 1–30 (default: %(default)s)")
     duration = parser.add_mutually_exclusive_group()
     duration.add_argument("--seconds", type=float, help="Recording duration in seconds")
@@ -95,14 +126,14 @@ def main() -> int:
     )
 
     if serial is None:
-        parser.error("pyserial is required. Install it with: py -m pip install pyserial")
-    if platform.system() != "Windows":
-        parser.error("Global keyboard capture currently requires Windows.")
+        parser.error("pyserial is required. Install it with: python3 -m pip install pyserial")
+    if platform.system() != "Windows" and keyboard is None:
+        parser.error("pynput is required on this platform. Install it with: python3 -m pip install pynput")
     if args.fps < 1 or args.fps > 30 or duration_seconds <= 0:
         parser.error("--fps must be 1–30 and recording duration must be positive")
     port = args.port or find_port()
     if not port:
-        parser.error("No ESP32 serial port found. Connect the board or pass --port COM3.")
+        parser.error("No ESP32 serial port found. Connect the board or pass --port (e.g. COM3 or /dev/cu.usbmodem1101).")
 
     count = max(1, round(args.fps * duration_seconds))
     session = args.output_dir / datetime.now().strftime("session_%Y%m%d_%H%M%S")
