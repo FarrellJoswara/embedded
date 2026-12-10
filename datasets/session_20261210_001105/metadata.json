@@ -1,0 +1,14 @@
+{
+  "requested_fps": 15,
+  "requested_duration_seconds": 300.0,
+  "stopped_early": false,
+  "actual_fps": 15.0,
+  "frame_count": 4500,
+  "resolution": "640x480",
+  "jpeg_quality": 24,
+  "action_inputs": [
+    "space"
+  ],
+  "action_mapping": "Each Space event is assigned to the latest frame at or before it; events before the first frame are assigned to frame 0.",
+  "frame_timestamp": "Host monotonic clock at receipt of the JPEG frame header."
+}
